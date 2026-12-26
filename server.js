@@ -6,6 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const chain = require('./chain');
 const ai = require('./ai');
+const pinata = require('./pinata');
 const { coinNotes } = require('./notes');
 
 // Settings left on the .env.example placeholder count as not set, so a placeholder can never become a password or key.
@@ -191,6 +192,8 @@ async function pricesApi(res) {
   return send(res, 200, JSON.stringify(body), { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
 }
 
+// A logo on IPFS is kept as ipfs://CID and shown through the current gateway.
+const imageOf = (r) => (/^ipfs:\/\//.test(r.img || '') ? pinata.url(r.img.slice(7)) : r.img || '');
 const venueOf = (r) => (r.venue === 'pump' ? 'pump' : 'launchlab'); // coins listed before pump.fun was added have no venue
 const platformFor = (c) => c.platformId || RAYDIUM_PLATFORM[c.cluster];
 function stateApi(res, wallet) {
@@ -199,7 +202,7 @@ function stateApi(res, wallet) {
   send(res, 200, {
     cluster: c.cluster, maxBuy: c.maxBuy, maxBatch: MAX_BATCH, ai: ai.enabled(), count: list.length, ca: c.tokenCa || null,
     program: chain.PROGRAMS[c.cluster], platformId: platformFor(c), ownPlatform: !!c.platformId, pump: c.pump, devnetProxy: c.cluster === 'devnet' && !!devnetRpc(),
-    launches: list.slice(0, 50).map((r) => ({ venue: venueOf(r), name: r.name, symbol: r.symbol, mint: r.mint, at: r.at, dev: r.wallet ? shortAddr(r.wallet) : '', image: r.img || '' })),
+    launches: list.slice(0, 50).map((r) => ({ venue: venueOf(r), name: r.name, symbol: r.symbol, mint: r.mint, at: r.at, dev: r.wallet ? shortAddr(r.wallet) : '', image: imageOf(r) })),
     mine: B58_RE.test(wallet || '') ? list.filter((r) => r.wallet === wallet).map((r) => ({ mint: r.mint, symbol: r.symbol, name: r.name, venue: venueOf(r), shareBps: r.shareBps || 0 })) : [],
     founder: c.founderWallet ? { short: shortAddr(c.founderWallet) } : null,
   });
@@ -330,16 +333,33 @@ async function createMetadata(req, res) {
   if (waiting.some((p) => p.symbol.toUpperCase() === symbol.toUpperCase())) return send(res, 409, { error: 'Each coin in a batch needs its own ticker.' });
   const id = crypto.randomBytes(8).toString('hex');
   const base = baseUrl(req);
-  fs.writeFileSync(path.join(IMG_DIR, id + '.png'), logo);
-  const imageUrl = base + '/images/' + id + '.png';
-  const doc = { name, symbol, description, image: imageUrl, external_url: base };
+  const doc = { name, symbol, description, image: '', external_url: base };
   if (twitter) doc.twitter = twitter;
   if (website) doc.website = website;
-  fs.writeFileSync(path.join(META_DIR, id + '.json'), JSON.stringify(doc, null, 2));
-  a.hold.pending[id] = { name, symbol, uri: base + '/metadata/' + id + '.json', img: '/images/' + id + '.png' };
-  a.hold.until = Date.now() + HOLD_TTL; // starting the launch refreshes the hold
-  saveBook(a.c, a.d);
-  send(res, 201, { id, uri: a.hold.pending[id].uri, image: imageUrl });
+  let uri, img;
+  if (pinata.enabled()) {
+    // The logo first, because the metadata names its address.
+    try {
+      const cid = await pinata.pin(logo, symbol + '.png', 'image/png');
+      doc.image = pinata.url(cid); img = 'ipfs://' + cid;
+      uri = pinata.url(await pinata.pin(JSON.stringify(doc, null, 2), symbol + '.json', 'application/json'));
+    } catch (e) { if (!e.expose) throw e; return send(res, e.status, { error: e.message }); }
+    pinata.warm(doc.image); pinata.warm(uri);
+  } else {
+    fs.writeFileSync(path.join(IMG_DIR, id + '.png'), logo);
+    doc.image = base + '/images/' + id + '.png'; img = '/images/' + id + '.png';
+    fs.writeFileSync(path.join(META_DIR, id + '.json'), JSON.stringify(doc, null, 2));
+    uri = base + '/metadata/' + id + '.json';
+  }
+  // The upload took a moment, so read the book again before writing: another launch may have changed it.
+  const d = loadBook(a.c), hold = d.holds[a.slot];
+  if (!hold || hold.token !== a.hold.token) return send(res, 401, { error: 'Your launch session expired. Press Launch coin again.' });
+  hold.pending = hold.pending || {};
+  if (Object.keys(hold.pending).length >= MAX_BATCH) return send(res, 409, { error: 'One coin per launch.' });
+  hold.pending[id] = { name, symbol, uri, img, about: { description, twitter, website } };
+  hold.until = Date.now() + HOLD_TTL; // starting the launch refreshes the hold
+  saveBook(a.c, d);
+  send(res, 201, { id, uri, image: doc.image });
 }
 
 // Reads a launch transaction from the chain and checks it: it succeeded, the new coin signed it, and it is a LaunchLab or
@@ -433,7 +453,7 @@ async function launched(req, res) {
   if (Object.values(d.launched).some((l) => l.mint === mint)) return send(res, 409, { error: 'That coin is already listed.' });
   const hold = d.holds[a.slot];
   if (!hold || !hold.pending || !hold.pending[id]) return send(res, 409, { error: 'That coin was already handled.' });
-  d.launched[nextId(d)] = { venue: vr.venue, shareBps, mint, signature: sig, wallet: a.hold.wallet, name: p.name, symbol: p.symbol, uri: p.uri, img: p.img, at: Date.now(), founder: !!a.c.founderWallet && a.hold.wallet === a.c.founderWallet };
+  d.launched[nextId(d)] = { venue: vr.venue, shareBps, mint, signature: sig, wallet: a.hold.wallet, name: p.name, symbol: p.symbol, uri: p.uri, img: p.img, about: p.about, at: Date.now(), founder: !!a.c.founderWallet && a.hold.wallet === a.c.founderWallet };
   delete hold.pending[id];
   if (!Object.keys(hold.pending).length) delete d.holds[a.slot];
   saveBook(a.c, d);
@@ -461,11 +481,11 @@ async function coinInfo(res, mint) {
     coinCache.set(key, { at: Date.now(), data: onchain });
     if (coinCache.size > 200) coinCache.delete(coinCache.keys().next().value);
   }
-  let meta = {};
+  let meta = f.rec.about || {};
   const mm = /\/metadata\/([a-f0-9]{16})\.json$/.exec(f.rec.uri || '');
-  if (mm) { try { meta = JSON.parse(fs.readFileSync(path.join(META_DIR, mm[1] + '.json'), 'utf8')); } catch (e) { /* no metadata file */ } }
+  if (mm && !f.rec.about) { try { meta = JSON.parse(fs.readFileSync(path.join(META_DIR, mm[1] + '.json'), 'utf8')); } catch (e) { /* no metadata file */ } }
   send(res, 200, {
-    cluster: c.cluster, mint, venue: venueOf(f.rec), shareBps: f.rec.shareBps || 0, founder: !!f.rec.founder, name: f.rec.name, symbol: f.rec.symbol, dev: f.rec.wallet, image: f.rec.img || '',
+    cluster: c.cluster, mint, venue: venueOf(f.rec), shareBps: f.rec.shareBps || 0, founder: !!f.rec.founder, name: f.rec.name, symbol: f.rec.symbol, dev: f.rec.wallet, image: imageOf(f.rec),
     launchedAt: f.rec.at, signature: f.rec.signature,
     description: meta.description || '', twitter: meta.twitter || '', website: meta.website || '', onchain,
     notes: coinNotes(onchain),
@@ -484,10 +504,12 @@ function setupChecks(c) {
   const main = c.cluster === 'mainnet', onRailway = !!process.env.RAILWAY_ENVIRONMENT_ID, volume = !!process.env.RAILWAY_VOLUME_MOUNT_PATH;
   const rpcSet = main ? /^https?:\/\//.test(c.rpc) : !!devnetRpc();
   return [
-    { key: 'Volume', ok: !onRailway || volume, need: true, note: !onRailway ? 'Not running on Railway. Coins are saved in ' + DATA_DIR + '.' : volume ? 'Coins and images survive a redeploy.' : 'No volume is attached, so every redeploy wipes the coin list and images. Attach one mounted at /data.' },
+    { key: 'Volume', ok: !onRailway || volume, need: true, note: !onRailway ? 'Not running on Railway. Coins are saved in ' + DATA_DIR + '.' : volume ? 'The coin list survives a redeploy.' : 'No volume is attached, so every redeploy wipes the coin list. Attach one mounted at /data.' },
     { key: 'CLUSTER', ok: main, note: main ? 'Mainnet, with real SOL.' : 'Devnet, with free test money. Set it to mainnet to go live.' },
     { key: main ? 'RPC_URL' : 'DEVNET_RPC_URL', ok: rpcSet, need: main, note: rpcSet ? 'Set.' : main ? 'Missing. Mainnet launches will not work without a private RPC.' : 'Not set, using the slow public devnet server.' },
-    { key: 'PUBLIC_URL', ok: /^https:\/\//.test((process.env.PUBLIC_URL || '').trim()) || !!process.env.RAILWAY_PUBLIC_DOMAIN, need: main, note: (process.env.PUBLIC_URL || '').trim() ? 'Set.' : process.env.RAILWAY_PUBLIC_DOMAIN ? 'Using your Railway domain. Set this if you add your own domain.' : 'Not set. Coin images need a permanent address.' },
+    { key: 'PINATA_JWT', ok: pinata.enabled(), note: pinata.enabled() ? 'Logos and metadata go to IPFS.' : 'Not set. Logos and metadata are kept on this server instead of IPFS.' },
+    { key: 'PINATA_GATEWAY', ok: !!pinata.ownGateway(), need: main && pinata.enabled(), note: pinata.ownGateway() ? 'Using ' + pinata.ownGateway() + '.' : 'Not set or not a domain. Links use Pinata\'s public gateway, which limits traffic and can leave coins without a picture.' },
+    { key: 'PUBLIC_URL', ok: /^https:\/\//.test((process.env.PUBLIC_URL || '').trim()) || !!process.env.RAILWAY_PUBLIC_DOMAIN, need: main, note: (process.env.PUBLIC_URL || '').trim() ? 'Set.' : process.env.RAILWAY_PUBLIC_DOMAIN ? 'Using your Railway domain. Set this if you add your own domain.' : pinata.enabled() ? 'Not set. Coins need it for their link back to this site.' : 'Not set. Coin images need a permanent address.' },
     { key: 'PLATFORM_ID', ok: !!c.platformId, note: c.platformId ? 'Set.' : 'Not set. You earn no Raydium platform fee until you create one below.' },
     { key: 'PLATFORM_WALLET', ok: !!c.pump, need: true, note: !c.pump ? 'Not a valid wallet address, so pump.fun launches are off.' : (process.env.PLATFORM_WALLET || '').trim() ? 'Set.' : 'Not set, using the built-in wallet ' + c.pump.wallet + '.' },
     { key: 'AI ideas', ok: ai.enabled(), note: ai.enabled() ? 'On.' : 'Off. Add the Cloudflare pair or an OpenAI key to turn it on.' },

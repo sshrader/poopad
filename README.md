@@ -8,7 +8,7 @@ Status: **not yet run against a live network.** Test on devnet before mainnet.
 
 1. In Railway, choose **New Project**, **Deploy from GitHub repo**, and pick this repo.
 2. Open the service's **Variables** tab. Railway suggests every variable in `.env.example`. Add them and replace `PASTE_ME` with your values. If the suggestions do not show, open **RAW Editor** and paste the file in.
-3. Attach a **volume** to the service, mounted at `/data`. Without it, every redeploy wipes the coin list and images.
+3. Attach a **volume** to the service, mounted at `/data`. Without it, every redeploy wipes the coin list.
 4. Under **Settings**, **Networking**, generate a domain.
 5. Deploy, open `/admin` and sign in with your `ADMIN_TOKEN`. The setup check shows what is still missing.
 
@@ -32,6 +32,8 @@ This reads `.railway/railway.ts`. Then add your values in the Variables tab and 
 | `ADMIN_TOKEN` | password for `/admin` |
 | `RPC_URL` | private mainnet RPC, kept on the server |
 | `DEVNET_RPC_URL` | private devnet RPC, kept on the server; the public one can refuse launches |
+| `PINATA_JWT` | puts coin logos and metadata on IPFS through Pinata; needs permission to write files. Without it they stay on this server |
+| `PINATA_GATEWAY` | your Pinata gateway domain, used in every coin's links; without it, Pinata's rate-limited public gateway is used |
 | `PLATFORM_ID` | PoopPad's Raydium platform (create it on `/admin`) |
 | `PLATFORM_WALLET` | receives PoopPad's share of pump.fun creator fees |
 | `PUMP_PLATFORM_BPS` | that share in basis points, default 100 (1% of creator fees), at most 1000 |
@@ -56,6 +58,10 @@ This reads `.railway/railway.ts`. Then add your values in the Variables tab and 
 
 The **After Launch** menu on the form picks what opens when the coin lands: GMGN (the default), Padre or nothing. The choice is remembered. These sites only show mainnet coins.
 
+## IPFS
+
+Each coin's link points at your Pinata gateway, and that link cannot be changed after launch. Keep the files pinned, the gateway active and its address the same, or old coins lose their picture. The content itself is on public IPFS and stays reachable by its CID through any gateway while someone pins it.
+
 ## Fees
 
 LaunchLab charges a protocol fee, a platform fee and a creator fee on each trade. Without `PLATFORM_ID`, launches use Raydium's own platform and PoopPad earns nothing. To earn the platform fee, connect your wallet on `/admin`, press **Create platform** (once per network), set `PLATFORM_ID` to the address shown and redeploy. A wallet can own only one platform, so if yours already has one from another launchpad, use a different wallet. Creator fees collect in one SOL vault per creator wallet and are claimed on the Creator Fees tab.
@@ -67,7 +73,7 @@ pump.fun launches use an address lookup table, which each wallet sets up once.
 ## How a launch works
 
 1. The wallet signs a free sign-in message; the server opens a launch session for one coin.
-2. Each coin's image and details are saved.
+2. The coin's logo, then its metadata, are pinned to IPFS through Pinata. If that fails, the launch stops before anything is signed.
 3. The browser builds the launch with the Raydium or pump.fun SDK and checks it (`src/guard.js`, `src/guard-pump.js`): only this coin, and no more SOL than the first buy.
 4. The launch is dry run, then the wallet approves it.
 5. The server reads each launch from the chain before listing it.

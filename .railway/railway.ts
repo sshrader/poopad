@@ -4,7 +4,7 @@ import { defineRailway, github, preserve, project, service, volume } from 'railw
 
 // preserve() keeps whatever value is set in Railway, so applying this again never overwrites your settings.
 const KEEP = [
-  'CLUSTER', 'RPC_URL', 'DEVNET_RPC_URL', 'PLATFORM_ID', 'PLATFORM_WALLET', 'PUMP_PLATFORM_BPS', 'PUBLIC_URL', 'FOUNDER_WALLET',
+  'CLUSTER', 'RPC_URL', 'DEVNET_RPC_URL', 'PINATA_JWT', 'PINATA_GATEWAY', 'PLATFORM_ID', 'PLATFORM_WALLET', 'PUMP_PLATFORM_BPS', 'PUBLIC_URL', 'FOUNDER_WALLET',
   'TOKEN_CA', 'BLOCKED_WORDS', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'OPENAI_API_KEY', 'AI_DAILY_IDEAS', 'AI_DAILY_LOGOS',
 ];
 

@@ -117,6 +117,40 @@ function check(label, ok, extra) { console.log((ok ? 'PASS ' : 'FAIL ') + label 
   check('the dev sees it among their coins', mine.length === 1 && mine[0].venue === 'pump' && mine[0].shareBps === 100);
   delete process.env.PLATFORM_WALLET;
 
+  // Pinata: the logo and the metadata go to IPFS, and nothing is kept here.
+  const pins = [];
+  let refuse = false;
+  const cids = ['bafkrei' + 'a'.repeat(52), 'bafkrei' + 'b'.repeat(52)];
+  const fakePin = http.createServer((req, res) => {
+    const parts = []; req.on('data', (x) => parts.push(x));
+    req.on('end', () => {
+      if (refuse) { res.statusCode = 401; return res.end('{}'); }
+      pins.push({ auth: req.headers.authorization, body: Buffer.concat(parts) });
+      res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ data: { cid: cids[pins.length - 1] } }));
+    });
+  });
+  await new Promise((ok) => fakePin.listen(0, '127.0.0.1', ok));
+  Object.assign(process.env, { PINATA_JWT: 'pin-key', PINATA_GATEWAY: 'https://poop-1.mypinata.cloud/', PINATA_UPLOAD_URL: 'http://127.0.0.1:' + fakePin.address().port });
+  const filesNow = () => ['images', 'meta'].map((x) => fs.readdirSync(path.join(process.env.DATA_DIR, x)).length).join();
+  const filesBefore = filesNow(), ch3 = (await post('/api/challenge', { wallet: me.address })).json;
+  const token3 = (await post('/api/reserve', { wallet: me.address, nonce: ch3.nonce, signature: me.sign(ch3.message) })).json.token;
+  const form = { logo, name: 'Pinned', symbol: 'PIN', description: 'On IPFS.', twitter: '@poopad' };
+  refuse = true;
+  const refused = await post('/api/metadata', form, token3);
+  check('a refused pin stops the launch', refused.status === 502 && /PINATA_JWT/.test(refused.json.error));
+  refuse = false;
+  const pinned = await post('/api/metadata', form, token3);
+  check('the coin link is on the Pinata gateway', pinned.status === 201 && pinned.json.uri === 'https://poop-1.mypinata.cloud/ipfs/' + cids[1], JSON.stringify(pinned.json));
+  check('the logo is pinned as sent, on the public network', pins[0].body.includes(png) && /name="network"\r\n\r\npublic/.test(pins[0].body.toString('latin1')) && pins[0].auth === 'Bearer pin-key');
+  check('the metadata names the pinned logo', pins[1].body.toString().includes('"image": "https://poop-1.mypinata.cloud/ipfs/' + cids[0] + '"'));
+  check('nothing is saved on the server', filesNow() === filesBefore);
+  const pm = wallet().address, ps = sigOf(); txs[ps] = fakeTx(pm, pinned.json.uri);
+  const pinRes = await post('/api/launched', { id: pinned.json.id, mint: pm, signature: ps }, token3);
+  const pinInfo = await (await fetch(base + '/api/coin/' + pm)).json();
+  check('a pinned coin is listed with its logo and details', pinRes.status === 200 && pinInfo.image.endsWith(cids[0]) && pinInfo.description === 'On IPFS.' && pinInfo.twitter === 'https://x.com/poopad', JSON.stringify(pinRes.json));
+  check('the Pinata key never reaches the page', !JSON.stringify([await state(), pinned.json, pinInfo]).includes('pin-key'));
+  fakePin.close(); delete process.env.PINATA_JWT;
+
   // A pump.fun curve reads into the same shape as a LaunchLab pool.
   const curve = Buffer.alloc(120);
   [[8, 1073000000000000n], [16, 30000000000n], [24, 793100000000000n], [32, 0n], [40, 1000000000000000n]].forEach(([o, v]) => curve.writeBigUInt64LE(v, o));

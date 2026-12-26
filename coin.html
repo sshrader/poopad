@@ -90,7 +90,7 @@
     $('curvename').textContent=pump?'pump.fun curve':'LaunchLab curve';
     document.title=j.name+' ($'+j.symbol+') · PoopPad';
     var n=$('net');n.textContent=main?'Solana Mainnet':'Solana Devnet';n.className=main?'main':'';
-    $('pic').src=/^\/images\/[a-f0-9]{16}\.png$/.test(j.image||'')?j.image:'/favicon.svg';$('pic').alt=j.name;
+    $('pic').onerror=function(){this.onerror=null;this.src='/favicon.svg'};$('pic').src=/^(\/images\/[a-f0-9]{16}\.png|https:\/\/[a-z0-9.-]+\/ipfs\/[A-Za-z0-9]+)$/.test(j.image||'')?j.image:'/favicon.svg';$('pic').alt=j.name;
     $('name').textContent=j.name;$('tick').textContent='$'+j.symbol;
     var chips=$('chips');chips.textContent='';
     if(j.founder)chips.appendChild(el('span','chip good','Dropped by the PoopPad founder wallet'));

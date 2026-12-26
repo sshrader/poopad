@@ -165,7 +165,7 @@
   function ago(at){var s=Math.max(0,Math.round((Date.now()-at)/1000));if(s<45)return 'just now';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400)return Math.round(s/3600)+' h ago';return Math.round(s/86400)+' d ago'}
   var B58=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
   var all=[],filter='',tickerKey='';
-  function picture(r){var im=el('img');im.src=r.image||'/favicon.svg';im.alt='';im.loading='lazy';return im}
+  function picture(r){var im=el('img');im.onerror=function(){im.onerror=null;im.src='/favicon.svg'};im.src=r.image||'/favicon.svg';im.alt='';im.loading='lazy';return im}
   function drawGrid(){
     var g=$('grid'),q=$('search').value.trim().toLowerCase().replace(/^\$/,'');g.textContent='';
     var list=all.filter(function(r){return(!filter||r.venue===filter)&&(!q||(r.name+' '+r.symbol).toLowerCase().indexOf(q)>=0)});
@@ -382,7 +382,7 @@
         var c=coins[i],sym=symbolOf(c),name=q(c,'.nm').value.trim(),s2=step('Details for $'+sym);
         var md=await post('/api/metadata',{logo:c.logo,name:name,symbol:sym,description:q(c,'.ds').value.trim(),twitter:q(c,'.tw').value.trim(),website:q(c,'.ws').value.trim()},token);
         if(!md.ok){s2('err',md.json.error||'server replied '+md.status);return}
-        s2('ok','image and metadata saved');
+        s2('ok',/\/ipfs\//.test(md.json.uri)?'logo and metadata pinned to IPFS':'image and metadata saved');
         batch.push({id:md.json.id,name:name,symbol:sym,uri:md.json.uri,buySol:+buyOf(c)});
       }
       var results=await window.PoopPadLaunch.launchBatch({venue:where,platform:st.pump,cluster:st.cluster,wallet:p,user:pubkey,programId:st.program,platformId:st.platformId,coins:batch},step);
