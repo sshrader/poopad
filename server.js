@@ -38,14 +38,15 @@ function pumpShare() {
   return { wallet, bps: Math.max(1, Math.min(1000, bps)) };
 }
 
+const clusterSetting = () => (process.env.CLUSTER || '').trim().replace(/^["']+|["']+$/g, '').toLowerCase();
 // Settings are read on each request so they can be changed in Railway without code edits.
 const cfg = () => ({
   // Devnet unless CLUSTER=mainnet, so a missing setting can never spend real SOL.
-  cluster: process.env.CLUSTER === 'mainnet' ? 'mainnet' : 'devnet',
+  cluster: clusterSetting() === 'mainnet' ? 'mainnet' : 'devnet',
   rpc: (process.env.RPC_URL || '').trim(),
   tokenCa: B58_RE.test((process.env.TOKEN_CA || '').trim()) ? process.env.TOKEN_CA.trim() : '',
   platformId: B58_RE.test((process.env.PLATFORM_ID || '').trim()) ? process.env.PLATFORM_ID.trim() : '',
-  maxBuy: process.env.CLUSTER === 'mainnet' ? 10 : 5,
+  maxBuy: clusterSetting() === 'mainnet' ? 10 : 5,
   // pump.fun: the wallet that receives PoopPad's share of each coin's creator fees. pump.fun launches are off without it.
   pump: pumpShare(),
   // The founder wallet: its coins carry a founder badge.
@@ -505,10 +506,10 @@ function setupChecks(c) {
   const rpcSet = main ? /^https?:\/\//.test(c.rpc) : !!devnetRpc();
   return [
     { key: 'Volume', ok: !onRailway || volume, need: true, note: !onRailway ? 'Not running on Railway. Coins are saved in ' + DATA_DIR + '.' : volume ? 'The coin list survives a redeploy.' : 'No volume is attached, so every redeploy wipes the coin list. Attach one mounted at /data.' },
-    { key: 'CLUSTER', ok: main, note: main ? 'Mainnet, with real SOL.' : 'Devnet, with free test money. Set it to mainnet to go live.' },
+    { key: 'CLUSTER', ok: main || clusterSetting() === 'devnet', need: !!clusterSetting(), note: main ? 'Set to mainnet, with real SOL.' : clusterSetting() === 'devnet' ? 'Set to devnet, with free test money. Change it to mainnet when you want to go live.' : clusterSetting() ? 'Must be exactly devnet or mainnet. Using devnet for now.' : 'Not set, so using devnet.' },
     { key: main ? 'RPC_URL' : 'DEVNET_RPC_URL', ok: rpcSet, need: main, note: rpcSet ? 'Set.' : main ? 'Missing. Mainnet launches will not work without a private RPC.' : 'Not set, using the slow public devnet server.' },
     { key: 'PINATA_JWT', ok: pinata.enabled(), note: pinata.enabled() ? 'Logos and metadata go to IPFS.' : 'Not set. Logos and metadata are kept on this server instead of IPFS.' },
-    { key: 'PINATA_GATEWAY', ok: !!pinata.ownGateway(), need: main && pinata.enabled(), note: pinata.ownGateway() ? 'Using ' + pinata.ownGateway() + '.' : 'Not set or not a domain. Links use Pinata\'s public gateway, which limits traffic and can leave coins without a picture.' },
+    { key: 'PINATA_GATEWAY', ok: !!pinata.ownGateway(), need: main && pinata.enabled(), note: pinata.ownGateway() ? 'Using ' + pinata.ownGateway() + '.' : ((process.env.PINATA_GATEWAY || '').trim() ? 'This is not a domain. It should look like example-name-123.mypinata.cloud. ' : 'Not set. ') + 'Links use Pinata\'s public gateway, which limits traffic and can leave coins without a picture.' },
     { key: 'PUBLIC_URL', ok: /^https:\/\//.test((process.env.PUBLIC_URL || '').trim()) || !!process.env.RAILWAY_PUBLIC_DOMAIN, need: main, note: (process.env.PUBLIC_URL || '').trim() ? 'Set.' : process.env.RAILWAY_PUBLIC_DOMAIN ? 'Using your Railway domain. Set this if you add your own domain.' : pinata.enabled() ? 'Not set. Coins need it for their link back to this site.' : 'Not set. Coin images need a permanent address.' },
     { key: 'PLATFORM_ID', ok: !!c.platformId, note: c.platformId ? 'Set.' : 'Not set. You earn no Raydium platform fee until you create one below.' },
     { key: 'PLATFORM_WALLET', ok: !!c.pump, need: true, note: !c.pump ? 'Not a valid wallet address, so pump.fun launches are off.' : (process.env.PLATFORM_WALLET || '').trim() ? 'Set.' : 'Not set, using the built-in wallet ' + c.pump.wallet + '.' },

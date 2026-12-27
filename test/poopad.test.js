@@ -48,6 +48,14 @@ function check(label, ok, extra) { console.log((ok ? 'PASS ' : 'FAIL ') + label 
   check('admin gets the setup check, without any private address', adm.status === 200 && adm.json.setup.length > 5 && !JSON.stringify(adm.json).includes(String(rpc.address().port)));
   check('link previews get a full picture address', (await (await fetch(base + '/')).text()).includes('content="' + base + '/share-card.png"'));
 
+  const row = async (k) => (await post('/api/admin/state', {}, 'a'.repeat(32))).json.setup.find((x) => x.key === k);
+  process.env.CLUSTER = 'devnet'; check('CLUSTER=devnet shows as set', (await row('CLUSTER')).ok === true);
+  process.env.CLUSTER = 'main'; check('a mistyped CLUSTER is flagged and stays on devnet', (await row('CLUSTER')).ok === false && (await state()).cluster === 'devnet');
+  process.env.CLUSTER = ' Mainnet '; check('CLUSTER ignores capitals and spaces', (await state()).cluster === 'mainnet');
+  delete process.env.CLUSTER;
+  process.env.PINATA_GATEWAY = 'my gateway'; check('a mistyped gateway is explained', /not a domain/.test((await row('PINATA_GATEWAY')).note));
+  delete process.env.PINATA_GATEWAY;
+
   const me = wallet();
   const ch = (await post('/api/challenge', { wallet: me.address })).json;
   const rs = await post('/api/reserve', { wallet: me.address, nonce: ch.nonce, signature: me.sign(ch.message) });
